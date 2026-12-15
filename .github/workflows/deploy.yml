@@ -8,66 +8,129 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read # Required for actions/checkout
+
+env:
+  AWS_REGION: us-east-1
+  TF_VERSION: "1.14.6"
+  TFLINT_VERSION: "0.66.0" #
+  TRIVY_VERSION: "0.77.0"  #
+
 jobs:
-  terraform:
-    name: 'Terraform Lint, Security Check, and Deploy'
+  lint-and-scan:
+    name: Format, Validate, Lint & Security Scan
     runs-on: ubuntu-latest
 
-    env:
-      AWS_REGION: 'us-east-1'
-      TF_VERSION: '1.4.0'
-      TFLINT_VERSION: '0.46.1'  # Updated to a more recent version
-      TFSEC_VERSION: '1.28.1'   # Updated to a more recent version
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Set up TFLint
+        uses: terraform-linters/setup-tflint@v6.2.1 #
+        with:
+          tflint_version: ${{ env.TFLINT_VERSION }}
+
+      - name: Install Trivy
+        run: |
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin v${{ env.TRIVY_VERSION }}
+          trivy --version
+
+      - name: Terraform Format Check
+        run: terraform fmt -check -recursive
+
+      - name: Terraform Init (Backend Disabled for Static Checks)
+        run: terraform init -backend=false
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      - name: TFLint
+        run: |
+          tflint --init
+          tflint
+
+      - name: Trivy Misconfiguration Scan
+        run: trivy config --severity HIGH,CRITICAL --exit-code 1 .
+
+  plan:
+    name: Terraform Plan
+    needs: lint-and-scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # Needed for AWS OIDC STS AssumeRoleWithWebIdentity
 
     steps:
-    - name: 'Checkout GitHub repository'
-      uses: actions/checkout@v2
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-    - name: 'Configure AWS credentials'
-      uses: aws-actions/configure-aws-credentials@v1
-      with:
-        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-        aws-region: ${{ env.AWS_REGION }}
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_OIDC_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: GitHubActions-TF-Plan
 
-    - name: 'Set up Terraform'
-      uses: hashicorp/setup-terraform@v1
-      with:
-        terraform_version: ${{ env.TF_VERSION }}
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
 
-    - name: 'Install TFLint'
-      run: |
-        curl -sLo tflint.zip https://github.com/terraform-linters/tflint/releases/download/v${{ env.TFLINT_VERSION }}/tflint_linux_amd64.zip
-        unzip tflint.zip -d /usr/local/bin/
-        tflint --version
+      - name: Terraform Init
+        run: terraform init
 
-    - name: 'Install tfsec'
-      run: |
-        curl -sLo tfsec https://github.com/aquasecurity/tfsec/releases/download/v${{ env.TFSEC_VERSION }}/tfsec-linux-amd64
-        chmod +x tfsec
-        mv tfsec /usr/local/bin/
-        tfsec --version
+      - name: Terraform Plan
+        run: terraform plan -out=tfplan
 
-    - name: 'Terraform Init'
-      run: terraform init
+      - name: Upload Plan Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan
+          path: tfplan
+          retention-days: 1
 
-    - name: 'Terraform Format'
-      run: terraform fmt
+  apply:
+    name: Terraform Apply
+    needs: plan
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production # Configure required reviewers & branch protection in GitHub
+    permissions:
+      contents: read
+      id-token: write # Needed for AWS OIDC STS AssumeRoleWithWebIdentity
 
-    - name: 'Terraform Validate'
-      run: terraform validate
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-    - name: 'TFLint'
-      run: |
-        tflint --init
-        tflint
+      - name: Download Plan Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan
 
-    - name: 'tfsec'
-      run: tfsec .
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_OIDC_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: GitHubActions-TF-Apply
 
-    - name: 'Terraform Plan'
-      run: terraform plan -out=tfplan
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
 
-    - name: 'Terraform Apply'
-      if: github.ref == 'refs/heads/main'
-      run: terraform apply -auto-approve tfplan
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Terraform Apply Saved Plan
+        run: terraform apply -auto-approve tfplan
