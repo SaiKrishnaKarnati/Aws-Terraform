@@ -1,136 +1,136 @@
-name: Terraform CI/CD
+  name: Terraform CI/CD
 
-on:
-  push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - main
+  on:
+    push:
+      branches:
+        - main
+    pull_request:
+      branches:
+        - main
 
-permissions:
-  contents: read # Required for actions/checkout
+  permissions:
+    contents: read # Required for actions/checkout
 
-env:
-  AWS_REGION: us-east-1
-  TF_VERSION: "1.14.6"
-  TFLINT_VERSION: "0.66.0" #
-  TRIVY_VERSION: "0.77.0"  #
+  env:
+    AWS_REGION: us-east-1
+    TF_VERSION: "1.14.6"
+    TFLINT_VERSION: "0.66.0" #
+    TRIVY_VERSION: "0.77.0"  #
 
-jobs:
-  lint-and-scan:
-    name: Format, Validate, Lint & Security Scan
-    runs-on: ubuntu-latest
+  jobs:
+    lint-and-scan:
+      name: Format, Validate, Lint & Security Scan
+      runs-on: ubuntu-latest
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      steps:
+        - name: Checkout repository
+          uses: actions/checkout@v4
 
-      - name: Set up Terraform
-        uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: ${{ env.TF_VERSION }}
-          terraform_wrapper: false
+        - name: Set up Terraform
+          uses: hashicorp/setup-terraform@v3
+          with:
+            terraform_version: ${{ env.TF_VERSION }}
+            terraform_wrapper: false
 
-      - name: Set up TFLint
-        uses: terraform-linters/setup-tflint@v6.2.1 #
-        with:
-          tflint_version: ${{ env.TFLINT_VERSION }}
+        - name: Set up TFLint
+          uses: terraform-linters/setup-tflint@v6.2.1 #
+          with:
+            tflint_version: ${{ env.TFLINT_VERSION }}
 
-      - name: Install Trivy
-        run: |
-          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin v${{ env.TRIVY_VERSION }}
-          trivy --version
+        - name: Install Trivy
+          run: |
+            curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sudo sh -s -- -b /usr/local/bin v${{ env.TRIVY_VERSION }}
+            trivy --version
 
-      - name: Terraform Format Check
-        run: terraform fmt -check -recursive
+        - name: Terraform Format Check
+          run: terraform fmt -check -recursive
 
-      - name: Terraform Init (Backend Disabled for Static Checks)
-        run: terraform init -backend=false
+        - name: Terraform Init (Backend Disabled for Static Checks)
+          run: terraform init -backend=false
 
-      - name: Terraform Validate
-        run: terraform validate
+        - name: Terraform Validate
+          run: terraform validate
 
-      - name: TFLint
-        run: |
-          tflint --init
-          tflint
+        - name: TFLint
+          run: |
+            tflint --init
+            tflint
 
-      - name: Trivy Misconfiguration Scan
-        run: trivy config --severity HIGH,CRITICAL --exit-code 1 .
+        - name: Trivy Misconfiguration Scan
+          run: trivy config --severity HIGH,CRITICAL --exit-code 1 .
 
-  plan:
-    name: Terraform Plan
-    needs: lint-and-scan
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write # Needed for AWS OIDC STS AssumeRoleWithWebIdentity
+    plan:
+      name: Terraform Plan
+      needs: lint-and-scan
+      runs-on: ubuntu-latest
+      permissions:
+        contents: read
+        id-token: write # Needed for AWS OIDC STS AssumeRoleWithWebIdentity
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      steps:
+        - name: Checkout repository
+          uses: actions/checkout@v4
 
-      - name: Configure AWS Credentials via OIDC
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ secrets.AWS_OIDC_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
-          role-session-name: GitHubActions-TF-Plan
+        - name: Configure AWS Credentials via OIDC
+          uses: aws-actions/configure-aws-credentials@v4
+          with:
+            role-to-assume: ${{ secrets.AWS_OIDC_ROLE_ARN }}
+            aws-region: ${{ env.AWS_REGION }}
+            role-session-name: GitHubActions-TF-Plan
 
-      - name: Set up Terraform
-        uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: ${{ env.TF_VERSION }}
-          terraform_wrapper: false
+        - name: Set up Terraform
+          uses: hashicorp/setup-terraform@v3
+          with:
+            terraform_version: ${{ env.TF_VERSION }}
+            terraform_wrapper: false
 
-      - name: Terraform Init
-        run: terraform init
+        - name: Terraform Init
+          run: terraform init
 
-      - name: Terraform Plan
-        run: terraform plan -out=tfplan
+        - name: Terraform Plan
+          run: terraform plan -out=tfplan
 
-      - name: Upload Plan Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: tfplan
-          path: tfplan
-          retention-days: 1
+        - name: Upload Plan Artifact
+          uses: actions/upload-artifact@v4
+          with:
+            name: tfplan
+            path: tfplan
+            retention-days: 1
 
-  apply:
-    name: Terraform Apply
-    needs: plan
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    environment: production # Configure required reviewers & branch protection in GitHub
-    permissions:
-      contents: read
-      id-token: write # Needed for AWS OIDC STS AssumeRoleWithWebIdentity
+    apply:
+      name: Terraform Apply
+      needs: plan
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      runs-on: ubuntu-latest
+      environment: production # Configure required reviewers & branch protection in GitHub
+      permissions:
+        contents: read
+        id-token: write # Needed for AWS OIDC STS AssumeRoleWithWebIdentity
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      steps:
+        - name: Checkout repository
+          uses: actions/checkout@v4
 
-      - name: Download Plan Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: tfplan
+        - name: Download Plan Artifact
+          uses: actions/download-artifact@v4
+          with:
+            name: tfplan
 
-      - name: Configure AWS Credentials via OIDC
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ secrets.AWS_OIDC_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
-          role-session-name: GitHubActions-TF-Apply
+        - name: Configure AWS Credentials via OIDC
+          uses: aws-actions/configure-aws-credentials@v4
+          with:
+            role-to-assume: ${{ secrets.AWS_OIDC_ROLE_ARN }}
+            aws-region: ${{ env.AWS_REGION }}
+            role-session-name: GitHubActions-TF-Apply
 
-      - name: Set up Terraform
-        uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: ${{ env.TF_VERSION }}
-          terraform_wrapper: false
+        - name: Set up Terraform
+          uses: hashicorp/setup-terraform@v3
+          with:
+            terraform_version: ${{ env.TF_VERSION }}
+            terraform_wrapper: false
 
-      - name: Terraform Init
-        run: terraform init
+        - name: Terraform Init
+          run: terraform init
 
-      - name: Terraform Apply Saved Plan
-        run: terraform apply -auto-approve tfplan
+        - name: Terraform Apply Saved Plan
+          run: terraform apply -auto-approve tfplan
