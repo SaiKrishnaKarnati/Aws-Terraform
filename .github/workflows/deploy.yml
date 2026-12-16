@@ -47,7 +47,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y pipx
           pipx install checkov
-          /root/.local/bin/checkov --version
+          pipx run checkov --version
 
       - name: Terraform Format Check
         run: terraform fmt -check -recursive
@@ -67,7 +67,7 @@ jobs:
         run: trivy config --severity HIGH,CRITICAL --exit-code 1 .
 
       - name: Checkov Terraform Scan
-        run: /root/.local/bin/checkov -d . --framework terraform
+        run: pipx run checkov -d . --framework terraform
 
   plan:
     name: Terraform Plan
